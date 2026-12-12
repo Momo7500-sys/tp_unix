@@ -12,6 +12,5 @@ $(TARGET): $(SRC)
 
 clean:
 	rm -f $(TARGET)
-EOF
 
-make
+
