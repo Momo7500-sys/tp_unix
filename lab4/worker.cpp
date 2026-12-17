@@ -29,7 +29,7 @@ long count_primes(long limit) {
 
 int main() {
     std::string host = get_hostname();
-    std::cout << "Worker démarré sur le conteneur : " << host << std::endl;
+    std::cout << "worker запущен в контейнере: " << host << std::endl;
 
     while (true) {
         redisContext* c = redisConnect("broker", 6379);
@@ -47,7 +47,7 @@ int main() {
             std::string task_id = raw.substr(0, sep);
             long limit = std::stol(raw.substr(sep + 1));
 
-            std::cout << "[" << host << "] Traitement tâche " << task_id << " (N=" << limit << ")" << std::endl;
+            std::cout << "[" << host << "] Обработка задачи " << task_id << " (N=" << limit << ")" << std::endl;
             long result = count_primes(limit);
 
             std::string done_msg = "DONE: " + std::to_string(result) + " primes (by worker: " + host + ")";
