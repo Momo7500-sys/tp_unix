@@ -19,7 +19,7 @@ std::string generate_id() {
 redisContext* connect_redis() {
     redisContext* c = redisConnect("broker", 6379);
     if (c == nullptr || c->err) {
-        std::cerr << "Erreur connexion Redis" << std::endl;
+        std::cerr << "Ошибка подключения к Redis" << std::endl;
         return nullptr;
     }
     return c;
@@ -29,7 +29,7 @@ int main() {
     httplib::Server svr;
     std::string host = get_hostname();
 
-    // Créer une tâche et l'envoyer au broker Redis
+  
     svr.Post("/task", [&](const httplib::Request& req, httplib::Response& res) {
         std::string payload = req.body.empty() ? "100000" : req.body;
         std::string task_id = generate_id();
@@ -67,7 +67,7 @@ int main() {
         res.set_content("Task " + task_id + " -> " + status + " (manager: " + host + ")\n", "text/plain");
     });
 
-    std::cout << "Manager démarré sur " << host << " (port 8080)" << std::endl;
+    std::cout << "Manager запущен в  " << host << " (port 8080)" << std::endl;
     svr.listen("0.0.0.0", 8080);
     return 0;
 }
