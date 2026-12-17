@@ -1,0 +1,20 @@
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y \
+    g++ \
+    libhiredis-dev \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+
+RUN curl -sL https://githubusercontent.com -o httplib.h
+
+COPY manager.cpp worker.cpp ./
+
+RUN g++ -O2 -std=c++17 manager.cpp -o manager -lhiredis -lpthread && \
+    g++ -O2 -std=c++17 worker.cpp -o worker -lhiredis
+
+
+CMD ["./manager"]
