@@ -2,9 +2,17 @@
 #include <string>
 #include <random>
 #include <unistd.h>
+#include <csignal>
 #include <hiredis/hiredis.h>
 #include "httplib.h"
 
+httplib::Server* global_svr = nullptr;
+
+void signal_handler(int) {
+    if (global_svr) {
+        global_svr->stop();
+    }
+}
 std::string get_hostname() {
     char name[256];
     gethostname(name, sizeof(name));
@@ -27,6 +35,12 @@ redisContext* connect_redis() {
 
 int main() {
     httplib::Server svr;
+        global_svr = &svr;
+    struct sigaction sa{};
+    sa.sa_handler = signal_handler;
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+
     std::string host = get_hostname();
 
   
@@ -69,5 +83,7 @@ int main() {
 
     std::cout << "Manager запущен в  " << host << " (port 8080)" << std::endl;
     svr.listen("0.0.0.0", 8080);
+        std::cout << "Manager корректно завершил работу по сигналу." << std::endl;
+
     return 0;
 }
