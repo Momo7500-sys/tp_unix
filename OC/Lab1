@@ -1,1 +1,120 @@
+#include <iostream>
+#include <pthread.h>
+#include <unistd.h>
 
+
+class Event {
+public:
+    int id;
+    std::string payload;
+
+    Event(int id, const std::string& text) : id(id), payload(text) {}
+    
+    
+    Event(const Event&) = delete;
+    Event& operator=(const Event&) = delete;
+};
+
+
+struct Monitor {
+    pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+    bool ready = false;
+    bool stopping = false;
+    Event* data = nullptr;
+};
+
+
+void* producer_run(void* arg) {
+    Monitor* mon = static_cast<Monitor*>(arg);
+    int event_counter = 1;
+
+    while (event_counter <= 5) {
+        sleep(1); 
+
+        pthread_mutex_lock(&mon->mutex);
+
+        
+        if (mon->ready) {
+            pthread_mutex_unlock(&mon->mutex);
+            continue;
+        }
+
+      
+        mon->data = new Event(event_counter, "Données complexes #" + std::to_string(event_counter));
+        mon->ready = true;
+
+        
+        std::cout << "[Поставщик] Отправлено событие #" << mon->data->id 
+                  << " (" << mon->data->payload << ")" << std::endl;
+
+        pthread_cond_signal(&mon->condition);
+        pthread_mutex_unlock(&mon->mutex);
+
+        event_counter++;
+    }
+
+  
+    pthread_mutex_lock(&mon->mutex);
+    while (mon->ready) {
+        pthread_mutex_unlock(&mon->mutex);
+        usleep(10000);
+        pthread_mutex_lock(&mon->mutex);
+    }
+    mon->stopping = true;
+    pthread_cond_broadcast(&mon->condition);
+    pthread_mutex_unlock(&mon->mutex);
+
+    return nullptr;
+}
+
+
+void* consumer_run(void* arg) {
+    Monitor* mon = static_cast<Monitor*>(arg);
+
+    while (true) {
+        pthread_mutex_lock(&mon->mutex);
+
+       
+        while (!mon->ready && !mon->stopping) {
+            pthread_cond_wait(&mon->condition, &mon->mutex);
+        }
+
+       
+        if (mon->stopping && !mon->ready) {
+            pthread_mutex_unlock(&mon->mutex);
+            break;
+        }
+
+      
+        Event* received_event = mon->data;
+        mon->data = nullptr;
+        mon->ready = false;
+
+       
+        std::cout << "[Потребитель] Обработано событие #" << received_event->id 
+                  << " (" << received_event->payload << ")" << std::endl;
+
+        delete received_event; 
+        pthread_mutex_unlock(&mon->mutex);
+    }
+
+    return nullptr;
+}
+
+int main() {
+    Monitor monitor;
+    pthread_t producer_thread, consumer_thread;
+
+    pthread_create(&consumer_thread, nullptr, consumer_run, &monitor);
+    pthread_create(&producer_thread, nullptr, producer_run, &monitor);
+
+    pthread_join(producer_thread, nullptr);
+    pthread_join(consumer_thread, nullptr);
+
+  
+    pthread_cond_destroy(&monitor.condition);
+    pthread_mutex_destroy(&monitor.mutex);
+
+    return 0;
+}
