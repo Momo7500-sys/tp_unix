@@ -1,0 +1,177 @@
+#define _POSIX_C_SOURCE 200809L
+#include <iostream>
+#include <array>
+#include <cstring>
+#include <csignal>
+#include <cerrno>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+
+constexpr int PORT = 8080;
+constexpr std::size_t BUFFER_SIZE = 1024;
+
+
+volatile std::sig_atomic_t was_sighup = 0;
+
+
+extern "C" void sighup_handler(int /*signal_number*/) {
+    was_sighup = 1;
+}
+
+
+class SocketGuard {
+public:
+    explicit SocketGuard(int fd = -1) noexcept : fd_(fd) {}
+    ~SocketGuard() { reset(); }
+
+    SocketGuard(const SocketGuard&) = delete;
+    SocketGuard& operator=(const SocketGuard&) = delete;
+
+    int get() const noexcept { return fd_; }
+    bool is_valid() const noexcept { return fd_ != -1; }
+
+    void reset(int new_fd = -1) noexcept {
+        if (fd_ != -1) {
+            close(fd_);
+        }
+        fd_ = new_fd;
+    }
+
+private:
+    int fd_;
+};
+
+int main() {
+   
+    SocketGuard server_fd(socket(AF_INET, SOCK_STREAM, 0));
+    if (!server_fd.is_valid()) {
+        std::perror("socket");
+        return EXIT_FAILURE;
+    }
+
+   
+    int opt = 1;
+    if (setsockopt(server_fd.get(), SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == -1) {
+        std::perror("setsockopt");
+        return EXIT_FAILURE;
+    }
+
+   
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    address.sin_port = htons(PORT);
+
+    if (bind(server_fd.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) == -1) {
+        std::perror("bind");
+        return EXIT_FAILURE;
+    }
+
+   
+    if (listen(server_fd.get(), 16) == -1) {
+        std::perror("listen");
+        return EXIT_FAILURE;
+    }
+
+    
+    struct sigaction action{};
+    action.sa_handler = sighup_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+
+    if (sigaction(SIGHUP, &action, nullptr) == -1) {
+        std::perror("sigaction");
+        return EXIT_FAILURE;
+    }
+
+   
+    sigset_t blocked_mask{};
+    sigset_t original_mask{};
+    sigemptyset(&blocked_mask);
+    sigaddset(&blocked_mask, SIGHUP);
+
+    if (sigprocmask(SIG_BLOCK, &blocked_mask, &original_mask) == -1) {
+        std::perror("sigprocmask");
+        return EXIT_FAILURE;
+    }
+
+    std::cout << "Сервер запущен на порту " << PORT
+              << " (PID: " << getpid() << ")...\n";
+
+    SocketGuard client_fd; 
+    std::array<char, BUFFER_SIZE> buffer{};
+
+    
+    while (true) {
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(server_fd.get(), &read_fds);
+        int max_fd = server_fd.get();
+
+        if (client_fd.is_valid()) {
+            FD_SET(client_fd.get(), &read_fds);
+            if (client_fd.get() > max_fd) {
+                max_fd = client_fd.get();
+            }
+        }
+
+       
+        int ready = pselect(max_fd + 1, &read_fds, nullptr, nullptr, nullptr, &original_mask);
+
+        if (ready == -1) {
+            if (errno == EINTR) {
+                if (was_sighup) {
+                    std::cout << "Получен сигнал SIGHUP!\n";
+                    was_sighup = 0;
+                }
+                continue;
+            } else {
+                std::perror("pselect");
+                break;
+            }
+        }
+
+        if (was_sighup) {
+            std::cout << "Получен сигнал SIGHUP!\n";
+            was_sighup = 0;
+        }
+
+       
+        if (FD_ISSET(server_fd.get(), &read_fds)) {
+            int new_fd = accept(server_fd.get(), nullptr, nullptr);
+            if (new_fd == -1) {
+                std::perror("accept");
+            } else {
+                std::cout << "Обнаружено новое подключение.\n";
+                if (!client_fd.is_valid()) {
+                    client_fd.reset(new_fd);
+                    std::cout << "Клиентское соединение принято и оставлено открытым (fd = "
+                              << client_fd.get() << ").\n";
+                } else {
+                    std::cout << "Один клиент уже подключён. Новое соединение закрыто.\n";
+                    close(new_fd);
+                }
+            }
+        }
+
+      
+        if (client_fd.is_valid() && FD_ISSET(client_fd.get(), &read_fds)) {
+            ssize_t received = recv(client_fd.get(), buffer.data(), buffer.size(), 0);
+            if (received > 0) {
+                std::cout << "Получено байт от клиента: " << received << "\n";
+            } else if (received == 0) {
+                std::cout << "Клиент закрыл соединение.\n";
+                client_fd.reset();
+            } else {
+                std::perror("recv");
+                client_fd.reset();
+            }
+        }
+    }
+
+  
+    sigprocmask(SIG_SETMASK, &original_mask, nullptr);
+    return EXIT_SUCCESS;
+}
