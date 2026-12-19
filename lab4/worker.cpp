@@ -2,8 +2,16 @@
 #include <string>
 #include <thread>
 #include <chrono>
+#include <csignal>
 #include <unistd.h>
 #include <hiredis/hiredis.h>
+
+volatile std::sig_atomic_t running = 1;
+
+void signal_handler(int) {
+    running = 0;
+}
+
 
 std::string get_hostname() {
     char name[256];
@@ -28,10 +36,15 @@ long count_primes(long limit) {
 }
 
 int main() {
+        struct sigaction sa{};
+    sa.sa_handler = signal_handler;
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+
     std::string host = get_hostname();
     std::cout << "worker запущен в контейнере: " << host << std::endl;
 
-    while (true) {
+    while (running) {
         redisContext* c = redisConnect("broker", 6379);
         if (c == nullptr || c->err) {
             if (c) redisFree(c);
@@ -57,5 +70,7 @@ int main() {
         if (reply) freeReplyObject(reply);
         redisFree(c);
     }
+        std::cout << "Worker корректно завершил работу по сигналу." << std::endl;
+
     return 0;
 }
